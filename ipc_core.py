@@ -106,7 +106,7 @@ def access_bus():
         f.close()  # Закрытие файлового дескриптора в ОС.
 
 # Функция проверки жив ли сервер (работает ли до сих пор).
-def cleanup_dead_servers(data, timeout=5.0):
+def cleanup_dead_servers(data, timeout=2.0):
     """Удаляет серверы, которые не обновляли статус дольше timeout секунд."""
     now = time.time()  # Фиксирует текущее системное время в секундах.
     # Генератор списка для проверки каждого сервера в списке. Если разница между временем последнего ответа сервера
@@ -114,3 +114,7 @@ def cleanup_dead_servers(data, timeout=5.0):
     dead = [sid for sid, last_seen in data["servers"].items() if now - last_seen > timeout]
     for sid in dead:
         del data["servers"][sid]  # Удаление сервера.
+
+    #Если все серверы закрылись (например, их закрыли крестиком), то очищаем старую историю сообщений
+    if not data["servers"]:
+        data["messages"] = []
