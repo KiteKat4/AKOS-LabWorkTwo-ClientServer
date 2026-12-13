@@ -72,7 +72,7 @@ def run_client():
                         "payload": user_input
                     })
 
-                print(f"[{CLIENT_ID}] Запрос '{user_input}' отправлен на {target_server} -> Состояние 2 (Ожидание)")
+                print(f"[{CLIENT_ID}] Запрос '{user_input}' отправлен на {target_server} -> Состояние 2 (Ожидание ответа)")
                 wait_start = time.time()
                 state = "2_WAIT_RESPONSE" #Последняя строчка в if
                 #Поскольку это была последняя строчка внутри ветки if, текущий круг цикла while True на этом завершается (все нижние elif в этот момент пропускаются).
@@ -101,8 +101,11 @@ def run_client():
 
             elif state == "3_READ_RESPONSE":
                 with access_bus() as data:
-                    # Удаляем прочитанный ответ из общего файла
-                    data["messages"] = [m for m in data["messages"] if m["id"] != current_msg_id] #m - словарь Python
+                    # Меняем статус на DONE, чтобы запомнить сообщение      #
+                    for m in data["messages"]:                              #
+                        if m["id"] == current_msg_id: #m - словарь Python   # Что было раньше: data["messages"] = [m for m in data["messages"] if m["id"] != current_msg_id]
+                            m["status"] = "DONE"                            # до запоминания логов в .json
+                            break                                           #
 
                 print(f"[{CLIENT_ID}] Получен ответ '{response_msg['payload']}' от {target_server} -> Возврат в Состояние 1 (Запрос)")
                 state = "1_CREATE_REQUEST"
