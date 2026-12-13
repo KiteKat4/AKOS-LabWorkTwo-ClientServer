@@ -2,62 +2,88 @@ import time
 import uuid
 from ipc_core import access_bus, cleanup_dead_servers
 
-SERVER_ID = f"SRV-{uuid.uuid4().hex[:4].upper()}"
-state = "1_WAIT"
-msg = None
-last_hb = 0.0
+SERVER_ID = f"SRV-{str(uuid.uuid4())[:4].upper()}"
+IDLE_TIMEOUT = 90.0
 
-print(f"[{SERVER_ID}] Сервер запущен. Выход: Ctrl+C")
 
-try:
-    while True:
-        # Состояние 1: Ожидание запроса
-        if state == "1_WAIT":
-            if time.time() - last_hb >= 1.0:
+def run_server():
+    print(f"[{SERVER_ID}] Сервер запущен. Ожидание запросов...")
+    last_activity = time.time()
+    state = "1_WAIT_REQUEST"
+
+    try:
+        while True:
+            if state == "1_WAIT_REQUEST":
+                # Проверка таймаута простоя (90 сек)
+                if (time.time() - last_activity) > IDLE_TIMEOUT:
+                    answer = input(f"\n[{SERVER_ID}] Нет запросов от клиентов 60 сек. Завершить работу? (y/n): ").strip().lower()
+                    if answer == 'y':
+                        break
+                    if answer == 'n':
+                        last_activity = time.time()
+                        print(f"\n[{SERVER_ID}] Ожидание запросов...")
+                    else:
+                        print(f"\n[{SERVER_ID}] Ошибка ввода! Напишите: 'y' (yes) или 'n' (no).")
+
+                req_to_process = None
                 with access_bus() as data:
                     cleanup_dead_servers(data)
+                    # Регистрируем/обновляем пульс сервера
                     data["servers"][SERVER_ID] = time.time()
-                last_hb = time.time()
 
-            with access_bus() as data:
-                msg = next(
-                    (m for m in data["messages"] if m.get("to") == SERVER_ID and m.get("status") == "REQUEST"),
-                    None,
-                )
+                    # Ищем запрос, адресованный этому серверу
+                    for msg in data["messages"]:
+                        if msg["to"] == SERVER_ID and msg["status"] == "REQUEST":
+                            req_to_process = msg
+                            break
 
-            if not msg:
-                time.sleep(0.1)
-            elif isinstance(msg.get("payload"), str) and msg["payload"].isascii() and msg["payload"].lower() == "ping":
-                print(f"[{SERVER_ID}] 1 -> 2.1 (получен '{msg['payload']}' от {msg['from']})")
-                state = "2.1_PROCESS"
-            else:
-                print(f"[{SERVER_ID}] 1 -> 2.2 (ошибка в запросе)")
-                state = "2.2_ERROR"
+                if req_to_process:
+                    last_activity = time.time()
+                    state = "2_PROCESS"
+                else:
+                    time.sleep(0.2)
 
-        # Состояние 2.1: Обработка запроса
-        elif state == "2.1_PROCESS":
-            reply = "pong"
-            print(f"[{SERVER_ID}] 2.1 -> 3 (сформирован '{reply}')")
-            state = "3_SEND"
+            elif state == "2_PROCESS":
+                # 2.1 Обработка запроса / 2.2 Ошибка
+                #req_to_process.get("payload", "") безопасно достаёт из словаря req_to_process значение по ключу "payload", а если такого ключа в словаре
+                #вдруг не окажется — возвращает значение по умолчанию "" (пустую строку) вместо того, чтобы остановить программу с ошибкой.
+                payload = req_to_process.get("payload", "")
+                if payload.lower() == "ping":
+                    print(f"[{SERVER_ID}] Получен '{payload}' от {req_to_process['from']} -> Состояние 2.1 (Успех)")
+                    response_payload = "pong"
+                    state = "3_SEND_RESPONSE"
+                else:
+                    print(f"[{SERVER_ID}] Некорректный запрос от {req_to_process['from']} -> Состояние 2.2 (Ошибка)")
+                    response_payload = "ERROR"
+                    state = "3_SEND_RESPONSE"
 
-        # Состояние 2.2: Ошибка
-        elif state == "2.2_ERROR":
-            with access_bus() as data:
-                data["messages"] = [m for m in data["messages"] if m.get("id") != msg.get("id")]
-            print(f"[{SERVER_ID}] 2.2 -> 1 (битый запрос удалён)")
-            state = "1_WAIT"
+            elif state == "3_SEND_RESPONSE":
+                with access_bus() as data:
+                    for msg in data["messages"]:
+                        if msg["id"] == req_to_process["id"]:
+                            msg["status"] = "RESPONSE"
+                            msg["payload"] = response_payload
+                            msg["from"], msg["to"] = SERVER_ID, req_to_process["from"]
+                            break
 
-        # Состояние 3: Отправка ответа
-        elif state == "3_SEND":
-            with access_bus() as data:
-                target = next((m for m in data["messages"] if m.get("id") == msg["id"]), None)
-                if target:
-                    target.update({"status": "RESPONSE", "from": SERVER_ID, "to": msg["from"], "payload": reply})
-            print(f"[{SERVER_ID}] 3 -> 1 (ответ отправлен для {msg['from']})")
-            state = "1_WAIT"
+                print(f"[{SERVER_ID}] Ответ '{response_payload}' отправлен -> Возврат в Состояние 1 (Ожидание запроса)")
+                state = "1_WAIT_REQUEST"
 
-except KeyboardInterrupt:
-    print(f"\n[{SERVER_ID}] Остановка...")
-finally:
-    with access_bus() as data:
-        data["servers"].pop(SERVER_ID, None)
+    except KeyboardInterrupt:
+        print(f"\n[{SERVER_ID}] Принудительная остановка...")
+    finally:
+        # Корректное удаление сервера из списка при выходе.
+        # При закрытии сервера убираем его и стираем историю, если серверов больше не осталось.
+        with access_bus() as data:
+            #Метод .pop(SERVER_ID, None) удаляет ключ SERVER_ID (и его значение) из словаря data["servers"], а второй аргумент None страхует
+            #программу от ошибки, если этого ключа там уже нет.
+            data["servers"].pop(SERVER_ID, None)
+            if not data["servers"]:                                     #
+                data["messages"] = []                                   # Удаляем, чтобы вернуться к "несохранению логов в .json"!
+            print(f"[{SERVER_ID}] Сервер остановлен. Данные очищены.")  #
+
+        print(f"[{SERVER_ID}] Работа корректно завершена.")
+
+
+if __name__ == "__main__":
+    run_server()
