@@ -116,5 +116,5 @@ def cleanup_dead_servers(data, timeout=2.0):
         del data["servers"][sid]  # Удаление сервера.
 
     #Если все серверы закрылись (например, их закрыли крестиком), то очищаем старую историю сообщений
-    if not data["servers"]:
-        data["messages"] = []
+    if not data["servers"]:    #
+        data["messages"] = []  #Добавилось для логов
