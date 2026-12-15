@@ -16,7 +16,7 @@ def run_server():
             if state == "1_WAIT_REQUEST":
                 # Проверка таймаута простоя (90 сек)
                 if (time.time() - last_activity) > IDLE_TIMEOUT:
-                    answer = input(f"\n[{SERVER_ID}] Нет запросов от клиентов 60 сек. Завершить работу? (y/n): ").strip().lower()
+                    answer = input(f"\n[{SERVER_ID}] Нет запросов от клиентов 90 сек. Завершить работу? (y/n): ").strip().lower()
                     if answer == 'y':
                         break
                     if answer == 'n':
